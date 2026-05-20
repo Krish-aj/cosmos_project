@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Web-Socket Chat</title>
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+
+        body { 
+            background-color: black;
+            color: #ffffff;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            margin: 0;
+        }
+
+        #chat-container {
+            width: 100%;
+            max-width: 450px;
+            height: 80vh;
+            max-height: 700px;
+            background-color: #121212;
+            border: 1px solid #333;
+            border-radius: 12px;
+            display: flex;
+            flex-direction: column;
+            box-shadow: 0 4px 20px rgba(255, 255, 255, 0.05);
+        }
+
+        #chat-header {
+            padding: 15px 20px;
+            background-color: #1e1e1e;
+            border-bottom: 1px solid #333;
+            border-top-left-radius: 12px;
+            border-top-right-radius: 12px;
+            font-weight: 600;
+            text-align: center;
+        }
+
+        /* Updated ID to match JS 'messages' */
+        #messages {
+            flex-grow: 1;
+            padding: 20px;
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+
+        #messages::-webkit-scrollbar {
+            width: 6px;
+        }
+        #messages::-webkit-scrollbar-thumb {
+            background-color: #444;
+            border-radius: 10px;
+        }
+
+        .message {
+            max-width: 75%;
+            padding: 12px 16px;
+            border-radius: 18px;
+            font-size: 14px;
+            line-height: 1.4;
+            word-wrap: break-word;
+            display: flex;
+            flex-direction: column;
+        }
+
+        .message.sent {
+            background-color: #0b93f6;
+            color: white;
+            align-self: flex-end;
+            border-bottom-right-radius: 4px;
+        }
+
+        .message.received {
+            background-color: #2a2a2a;
+            color: #e0e0e0;
+            align-self: flex-start;
+            border-bottom-left-radius: 4px;
+        }
+
+        /* New CSS for the timestamp you added */
+        .time {
+            font-size: 10px;
+            opacity: 0.6;
+            margin-top: 4px;
+            align-self: flex-end;
+        }
+
+        /* CSS for the typing indicator you added */
+        #typingIndicator {
+            display: none;
+            font-style: italic;
+            opacity: 0.6;
+            align-self: flex-start;
+            padding: 8px 16px;
+            background-color: transparent;
+            font-size: 13px;
+        }
+
+        #typingIndicator.visible {
+            display: block;
+        }
+
+        /* Updated ID to match JS 'chatForm' */
+        #chatForm {
+            display: flex;
+            padding: 15px;
+            background-color: #1e1e1e;
+            border-top: 1px solid #333;
+            border-bottom-left-radius: 12px;
+            border-bottom-right-radius: 12px;
+        }
+
+        /* Updated ID to match JS 'messageInput' */
+        #messageInput {
+            flex-grow: 1;
+            background-color: #2a2a2a;
+            color: white;
+            border: 1px solid #444;
+            border-radius: 24px;
+            padding: 12px 16px;
+            font-size: 14px;
+            outline: none;
+            transition: border-color 0.2s;
+        }
+
+        #messageInput:focus {
+            border-color: #0b93f6;
+        }
+
+        #messageInput::placeholder {
+            color: #888;
+        }
+
+        #send-btn {
+            background-color: #0b93f6;
+            color: white;
+            border: none;
+            border-radius: 50%;
+            width: 42px;
+            height: 42px;
+            margin-left: 10px;
+            cursor: pointer;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            transition: background-color 0.2s;
+        }
+
+        #send-btn:hover {
+            background-color: #0077c8;
+        }
+
+        #send-btn svg {
+            width: 18px;
+            height: 18px;
+            fill: currentColor;
+            margin-left: 2px;
+        }
+    </style>
+</head>
+<body>
+    
+    <div id="chat-container">
+        <div id="chat-header">
+            Live Chat
+        </div>
+        
+        <!-- Updated to 'messages' -->
+        <div id="messages">
+            <div class="message received">Welcome to the chat!</div>
+            <!-- Added the typing indicator element here -->
+            <div id="typingIndicator">Someone is typing...</div>
+        </div>
+        
+        <!-- Updated to 'chatForm' -->
+        <form id="chatForm">
+            <!-- Updated to 'messageInput' -->
+            <input type="text" id="messageInput" placeholder="Type a message..." autocomplete="off" required>
+            <button type="submit" id="send-btn" aria-label="Send">
+                <svg viewBox="0 0 24 24">
+                    <path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"></path>
+                </svg>
+            </button>
+        </form>
+    </div>
+
+    <script src="/socket.io/socket.io.js"></script>
+    <script>
+        // 1. Ask the user for their name
+        const userName = prompt("Please enter your name:") || "Anonymous";
+
+        // 2. Pass the name to the backend when connecting
+        const socket = io({
+             query: {
+             name: userName
+            }
+        });
+        
+        socket.on('server:message', (data) => {
+            console.log('msg from server', data)
+            if(data.message){
+                appendMessage(data.message, 'received from:',data.name)
+            }
+        })
+        
+        const form = document.getElementById('chatForm')
+        const input = document.getElementById('messageInput');
+        const messages = document.getElementById('messages');
+        const typingIndicator = document.getElementById('typingIndicator');
+
+        let hideTypingTimer = null
+
+        function showTyping(){
+            typingIndicator.classList.add('visible')
+            messages.appendChild(typingIndicator) // Keeps it at the bottom
+            messages.scrollTop = messages.scrollHeight
+
+            if(hideTypingTimer) clearTimeout(hideTypingTimer)
+            hideTypingTimer = setTimeout(() => {
+                typingIndicator.classList.remove('visible')
+                hideTypingTimer = null
+            }, 1000)
+        }
+    
+        // 3. Listen for OTHER users typing
+        socket.on('server:user:typing', (data) => {
+            console.log('someone is typing', data);
+            showTyping(); 
+        });
+
+        function debounce(fn, delay=300){
+            let timer = null
+            return (...args) => {
+                if(timer) clearTimeout(timer)
+                timer = setTimeout(() => fn(...args), delay)
+            }
+        }
+
+        const emitTyping = debounce((message) => {
+            // FIXED: changed {text} to {message}
+            socket.emit('user:typing', { message })
+        }, 300)
+
+        // Handle the form submission
+        input.addEventListener('input', (e) => {
+            const message = e.target.value;
+            if(!message) return
+            emitTyping(message);
+        });
+
+        function formatTime(){
+            return new Date().toLocaleTimeString([], {
+                hour: '2-digit',
+                minute: '2-digit',
+            })
+        }
+
+        // Function to render messages in the DOM
+        function appendMessage(messageText, type='sent') {
+            const msg = document.createElement('div');
+            msg.className = `message ${type}`
+            msg.textContent = messageText;
+
+            const time = document.createElement('span')
+            time.className = 'time'
+            time.textContent = formatTime()
+            msg.appendChild(time)
+
+            // Insert message right BEFORE the typing indicator so the indicator stays at the bottom
+            messages.insertBefore(msg, typingIndicator);
+            
+            // FIXED: changed 'message.scrollTop' to 'messages.scrollTop'
+            messages.scrollTop = messages.scrollHeight;
+        }
+
+        // Attach your handler function here
+        function onMessageInput(message){
+            console.log({messageIS: message});
+            socket.emit('user:message', {message})
+        };
+
+        form.addEventListener('submit', (e) => {
+            e.preventDefault();
+            const message = input.value.trim();
+            // FIXED: changed 'text' to 'message'
+            if(!message) return; 
+            
+            appendMessage(message, 'sent');
+            onMessageInput(message);
+            input.value = '';
+        })
+
+    </script>
+</body>
+</html>
+
+
+
+
+
+
